@@ -1,0 +1,10 @@
+# canonic — Full Technical Overview
+
+- Documentation: https://canonic.rgoswami.me/
+- Repository: https://github.com/HaoZeke/canonic
+
+## Summary
+
+Canonicalization and deterministic serialization toolkit in Rust.
+
+See the documentation site (https://canonic.rgoswami.me/) and repository (https://github.com/HaoZeke/canonic) for installation, API reference, and usage examples.

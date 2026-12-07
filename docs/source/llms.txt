@@ -1,0 +1,10 @@
+# canonic
+
+> Canonicalization and deterministic serialization toolkit in Rust.
+
+## Key Links
+
+- Documentation: https://canonic.rgoswami.me/
+- Repository: https://github.com/HaoZeke/canonic
+- Full technical overview: https://canonic.rgoswami.me/llms-full.txt
+- Sitemap: https://canonic.rgoswami.me/sitemap.xml

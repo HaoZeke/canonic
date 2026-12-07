@@ -99,3 +99,12 @@ html_meta = {
 
 copybutton_prompt_text = r">>> |\.\.\. |\$ |In \[\d*\]: | {2,5}\.\.\.: | {5,8}: "
 copybutton_prompt_is_regexp = True
+
+# -- Discoverability and SEO -------------------------------------------------
+sitemap_url_scheme = "{link}"
+try:
+    import sphinx_sitemap  # noqa: F401
+    extensions.append("sphinx_sitemap")
+except ImportError:
+    pass
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
