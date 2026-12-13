@@ -108,3 +108,35 @@ try:
 except ImportError:
     pass
 html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
+
+
+def _ensure_sitemap(app, exception):
+    if exception is not None:
+        return
+    from pathlib import Path
+    from xml.sax.saxutils import escape
+    out = Path(app.outdir)
+    sm = out / "sitemap.xml"
+    if sm.exists():
+        return
+    base = (getattr(app.config, "html_baseurl", "") or "").rstrip("/")
+    if not base:
+        return
+    skip = {"search.html", "genindex.html", "404.html"}
+    urls = []
+    for f in sorted(out.rglob("*.html")):
+        rel = f.relative_to(out).as_posix()
+        if f.name in skip or rel.startswith("_"):
+            continue
+        loc = f"{base}/" if rel == "index.html" else f"{base}/{rel}"
+        urls.append(f"  <url><loc>{escape(loc)}</loc></url>")
+    xml = (
+        '<?xml version="1.0" encoding="utf-8"?>\n'
+        '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+        + "\n".join(urls)
+        + "\n</urlset>\n"
+    )
+    sm.write_text(xml, encoding="utf-8")
+
+def setup(app):
+    app.connect("build-finished", _ensure_sitemap)
