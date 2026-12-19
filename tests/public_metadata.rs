@@ -140,8 +140,9 @@ fn dep_rust_version(name: &str) -> Option<String> {
 #[test]
 fn cargo_toml_has_public_crate_metadata() {
     let cargo = read("Cargo.toml");
+    let pkg_ver = env!("CARGO_PKG_VERSION");
     assert!(cargo.contains("name = \"canonic\""));
-    assert!(cargo.contains("version = \"0.1.0\""));
+    assert!(cargo.contains(&format!("version = \"{pkg_ver}\"")));
     assert!(cargo.contains("license = \"MIT\""));
     assert!(cargo.contains("authors = ["));
     assert!(cargo.contains("repository = \"https://github.com/HaoZeke/canonic\""));
@@ -208,8 +209,9 @@ fn package_msrv_covers_locked_direct_deps() {
 
 #[test]
 fn citation_and_license_align_with_crate() {
+    let pkg_ver = env!("CARGO_PKG_VERSION");
     let cff = read("CITATION.cff");
-    assert!(cff.contains("version: 0.1.0"));
+    assert!(cff.contains(&format!("version: {pkg_ver}")));
     assert!(cff.contains("title: \"canonic\"") || cff.contains("title: canonic"));
     assert!(cff.contains("license: MIT"));
     assert!(cff.contains("repository-code: https://github.com/HaoZeke/canonic"));
@@ -223,8 +225,8 @@ fn citation_and_license_align_with_crate() {
         .lines()
         .find(|l| l.starts_with("version = "))
         .expect("crate version");
-    assert!(cargo_ver.contains("0.1.0"));
-    assert!(cff.contains("0.1.0"));
+    assert!(cargo_ver.contains(pkg_ver));
+    assert!(cff.contains(pkg_ver));
 }
 
 #[test]

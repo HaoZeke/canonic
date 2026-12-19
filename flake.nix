@@ -16,7 +16,7 @@
       packages = forAllSystems ({ pkgs, system }: rec {
         default = pkgs.rustPlatform.buildRustPackage {
           pname = "canonic";
-          version = "0.1.0";
+          version = "0.1.1";
           src = ./.;
           cargoLock.lockFile = ./Cargo.lock;
           doCheck = false;
