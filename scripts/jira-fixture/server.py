@@ -144,6 +144,19 @@ def _auth_ok(handler: BaseHTTPRequestHandler) -> bool:
     return False
 
 
+def _nonneg_int(raw: str, default: int) -> int | None:
+    """Parse a query integer. Reject negatives and non-integers (no slice wrap)."""
+    if raw == "":
+        return default
+    try:
+        value = int(raw, 10)
+    except (TypeError, ValueError):
+        return None
+    if value < 0:
+        return None
+    return value
+
+
 def _jql_match(issue: dict, jql: str) -> bool:
     """Tiny JQL subset: project = KEY, labels = name, AND only."""
     jql_l = jql.strip()
@@ -184,6 +197,18 @@ class Handler(BaseHTTPRequestHandler):
         self.send_response(401)
         self.send_header("WWW-Authenticate", 'Basic realm="jira-fixture"')
         self.end_headers()
+
+    def _read_body(self) -> bytes | None:
+        raw_len = self.headers.get("Content-Length", "0") or "0"
+        try:
+            length = int(raw_len, 10)
+        except (TypeError, ValueError):
+            return None
+        if length < 0 or length > 1_048_576:
+            return None
+        if length == 0:
+            return b"{}"
+        return self.rfile.read(length)
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
@@ -243,8 +268,11 @@ class Handler(BaseHTTPRequestHandler):
             "/rest/api/3/search/jql/",
         ):
             jql = qs.get("jql", [""])[0]
-            start = int(qs.get("startAt", ["0"])[0])
-            max_r = int(qs.get("maxResults", ["50"])[0])
+            start = _nonneg_int(qs.get("startAt", ["0"])[0], 0)
+            max_r = _nonneg_int(qs.get("maxResults", ["50"])[0], 50)
+            if start is None or max_r is None:
+                self._json(400, {"errorMessages": ["invalid startAt or maxResults"]})
+                return
             matched = [i for i in ISSUES if _jql_match(i, jql)]
             page = matched[start : start + max_r]
             payload = {
@@ -304,8 +332,10 @@ class Handler(BaseHTTPRequestHandler):
             return
         parsed = urlparse(self.path)
         path = parsed.path.rstrip("/") or "/"
-        length = int(self.headers.get("Content-Length", "0") or "0")
-        raw = self.rfile.read(length) if length else b"{}"
+        raw = self._read_body()
+        if raw is None:
+            self._json(400, {"errorMessages": ["invalid Content-Length"]})
+            return
         try:
             payload = json.loads(raw.decode("utf-8") or "{}")
         except json.JSONDecodeError:

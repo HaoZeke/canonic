@@ -141,7 +141,11 @@ impl App {
         // Restore selection if possible.
         let idx = prev_id
             .and_then(|id| self.entries.iter().position(|e| e.id == id))
-            .or_else(|| if self.entries.is_empty() { None } else { Some(0) });
+            .or(if self.entries.is_empty() {
+                None
+            } else {
+                Some(0)
+            });
         self.list_state.select(idx);
         self.update_preview();
     }
@@ -185,11 +189,7 @@ impl App {
         match self.selected_response() {
             Some(r) => {
                 let report = check_responses(std::slice::from_ref(r), &self.prefix);
-                let mut preview = r.body.clone();
-                if preview.len() > 12_000 {
-                    preview.truncate(12_000);
-                    preview.push_str("\n… (truncated)");
-                }
+                let preview = clip_preview(&r.body, 12_000);
                 let gate = if report.ok() {
                     "check: OK".to_string()
                 } else {
@@ -272,7 +272,8 @@ impl App {
         };
         if !pandoc_available() {
             self.status = "convert: pandoc missing (install pandoc)".into();
-            self.preview = "pandoc is not on PATH. Install pandoc to convert markdown → jira wiki.".into();
+            self.preview =
+                "pandoc is not on PATH. Install pandoc to convert markdown → jira wiki.".into();
             return Ok(());
         }
         let jira = convert_path_to_jira(&entry.path)
@@ -282,10 +283,7 @@ impl App {
             entry.id,
             jira.len()
         );
-        self.preview = format!(
-            "── jira wiki (pandoc) · {} ──\n\n{}",
-            entry.id, jira
-        );
+        self.preview = format!("── jira wiki (pandoc) · {} ──\n\n{}", entry.id, jira);
         Ok(())
     }
 
@@ -387,7 +385,8 @@ impl App {
             KeyCode::Up | KeyCode::Char('k') => self.select_prev(),
             KeyCode::Char('/') => {
                 self.focus = Focus::Filter;
-                self.status = "filter: type to match id/title/body · Enter apply · Esc clear".into();
+                self.status =
+                    "filter: type to match id/title/body · Enter apply · Esc clear".into();
             }
             KeyCode::Char('?') => {
                 self.focus = Focus::Help;
@@ -463,6 +462,20 @@ impl App {
         }
         Ok(())
     }
+}
+
+/// Shorten `text` to at most `max_bytes` without splitting a UTF-8 scalar.
+fn clip_preview(text: &str, max_bytes: usize) -> String {
+    if text.len() <= max_bytes {
+        return text.to_string();
+    }
+    let mut end = max_bytes.min(text.len());
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    let mut out = text[..end].to_string();
+    out.push_str("\n... (truncated)");
+    out
 }
 
 fn help_text() -> String {
@@ -664,8 +677,7 @@ fn setup_terminal() -> Result<Terminal<CrosstermBackend<Stdout>>> {
 
 fn restore_terminal(terminal: &mut Terminal<CrosstermBackend<Stdout>>) -> Result<()> {
     disable_raw_mode().context("disable raw mode")?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen)
-        .context("leave alternate screen")?;
+    execute!(terminal.backend_mut(), LeaveAlternateScreen).context("leave alternate screen")?;
     terminal.show_cursor().context("show cursor")?;
     Ok(())
 }
@@ -765,7 +777,11 @@ mod tests {
         assert_eq!(app.entries.len(), 2);
         assert!(app.entries.iter().all(|e| e.check_ok));
         assert!(app.list_state.selected().is_some());
-        assert!(app.preview.contains("resp-") || app.preview.contains("Alpha") || app.preview.contains("Beta"));
+        assert!(
+            app.preview.contains("resp-")
+                || app.preview.contains("Alpha")
+                || app.preview.contains("Beta")
+        );
     }
 
     #[test]
@@ -826,5 +842,20 @@ mod tests {
             "{}",
             app.preview
         );
+    }
+
+    #[test]
+    fn preview_truncation_stays_on_a_char_boundary() {
+        let dir = tempdir().unwrap();
+        let mut raw = "a".repeat(11_999);
+        raw.push('é');
+        raw.push_str(&"b".repeat(500));
+        assert!(raw.len() > 12_000);
+        assert!(!raw.is_char_boundary(12_000));
+        fs::write(dir.path().join("resp-long.md"), &raw).unwrap();
+        let app = App::load(dir.path().to_path_buf()).unwrap();
+        assert!(app.preview.contains("... (truncated)"), "{}", app.preview);
+        assert!(app.preview.contains('é') || app.preview.contains('a'));
+        assert!(!app.preview.contains(&"b".repeat(500)));
     }
 }

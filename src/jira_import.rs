@@ -15,6 +15,7 @@
 use crate::convert::convert_jira_to_markdown;
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -219,7 +220,10 @@ fn adf_walk(node: &serde_json::Value, out: &mut String) {
                     adf_walk(child, out);
                 }
                 // paragraph/heading breaks
-                if matches!(map.get("type").and_then(|t| t.as_str()), Some("paragraph" | "heading")) {
+                if matches!(
+                    map.get("type").and_then(|t| t.as_str()),
+                    Some("paragraph" | "heading")
+                ) {
                     out.push('\n');
                 }
             }
@@ -354,12 +358,18 @@ fn build_comments_request_at(
     cfg: &JiraConfig,
     issue_key: &str,
     api: &str,
-) -> reqwest::Result<reqwest::blocking::Request> {
+) -> Result<reqwest::blocking::Request> {
+    let issue_key = require_issue_key(issue_key)?;
+    if api != "2" && api != "3" {
+        bail!("refusing unexpected Jira API version {api:?}");
+    }
     let url = format!(
         "{}/rest/api/{api}/issue/{issue_key}/comment",
         cfg.base_url.trim_end_matches('/')
     );
-    apply_auth(client.get(&url), &cfg.auth).build()
+    apply_auth(client.get(&url), &cfg.auth)
+        .build()
+        .context("build comments request")
 }
 
 /// Execute one free-tier search page, trying platform URL candidates on failure.
@@ -404,32 +414,146 @@ fn search_page(
     Err(last_err.unwrap_or_else(|| anyhow::anyhow!("Jira search failed on all free endpoints")))
 }
 
+/// Safety cap so a hostile `total` cannot page forever.
+const MAX_SEARCH_ISSUES: usize = 100_000;
+
+/// Next client `startAt` after a page that began at `requested` and returned `got` rows.
+///
+/// The cursor advances from the request, not from a server-echoed `startAt`.
+/// Addition saturates so a huge `total` cannot panic in debug builds.
+pub(crate) fn next_search_start(requested: u32, got: u32, total: u32) -> Option<u32> {
+    if got == 0 {
+        return None;
+    }
+    let next = requested.saturating_add(got);
+    if next <= requested || next >= total {
+        return None;
+    }
+    Some(next)
+}
+
+fn extend_unique(
+    out: &mut Vec<IssueSummary>,
+    seen: &mut HashSet<String>,
+    issues: Vec<IssueSummary>,
+) -> u32 {
+    let mut novel = 0u32;
+    for issue in issues {
+        if seen.insert(issue.key.clone()) {
+            out.push(issue);
+            novel = novel.saturating_add(1);
+        }
+    }
+    novel
+}
+
+/// Jira issue keys are `PROJECT-NUMBER`. Anything else can escape a URL path or a file name.
+pub(crate) fn require_issue_key(issue_key: &str) -> Result<&str> {
+    let key = issue_key.trim();
+    if !is_safe_issue_key(key) {
+        bail!("refusing issue key {key:?}; expected PROJECT-NUMBER");
+    }
+    Ok(key)
+}
+
+fn is_safe_issue_key(key: &str) -> bool {
+    let Some((proj, num)) = key.split_once('-') else {
+        return false;
+    };
+    if proj.is_empty() || proj.len() > 32 || num.is_empty() || num.len() > 18 {
+        return false;
+    }
+    let mut chars = proj.chars();
+    let Some(first) = chars.next() else {
+        return false;
+    };
+    if !first.is_ascii_alphabetic() {
+        return false;
+    }
+    if !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return false;
+    }
+    num.chars().all(|c| c.is_ascii_digit())
+}
+
+fn draft_identity(prefix: &str, summary: &str, issue_key: &str) -> Result<(String, String)> {
+    let prefix = crate::config::normalize_prefix(prefix)?;
+    let key = require_issue_key(issue_key)?;
+    let id = format!(
+        "{}-{}-{}",
+        prefix,
+        slugify(summary),
+        key.to_ascii_lowercase()
+    );
+    let name = format!("{id}.md");
+    crate::fsutil::reject_unsafe_file_name(&name)?;
+    Ok((id, name))
+}
+
+fn draft_file_path(
+    out_dir: &Path,
+    prefix: &str,
+    summary: &str,
+    issue_key: &str,
+) -> Result<PathBuf> {
+    let (_id, name) = draft_identity(prefix, summary, issue_key)?;
+    Ok(out_dir.join(name))
+}
+
+/// Collapse control characters so untrusted Jira text cannot break YAML or headings.
+fn single_line_field(value: &str) -> String {
+    let mut flat = String::with_capacity(value.len());
+    for c in value.chars() {
+        if c.is_control() || c == '\u{feff}' {
+            flat.push(' ');
+        } else {
+            flat.push(c);
+        }
+    }
+    flat.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
 /// Search for issues matching `jql`, paginating until Jira reports no more.
 ///
 /// Tries free platform search paths in order (api/2 then Cloud api/3 variants).
-pub fn search_all_issues(
-    cfg: &JiraConfig,
-    jql: &str,
-    page_size: u32,
-) -> Result<Vec<IssueSummary>> {
+/// `page_size` is the requested page size. A repeated page or a `total` that
+/// would overflow the cursor stops the walk. At most [`MAX_SEARCH_ISSUES`] rows
+/// are accepted.
+pub fn search_all_issues(cfg: &JiraConfig, jql: &str, page_size: u32) -> Result<Vec<IssueSummary>> {
+    if page_size == 0 {
+        bail!("Jira search page size must be non-zero");
+    }
     let client = http_client()?;
     let mut out = Vec::new();
+    let mut seen = HashSet::new();
     let mut start_at = 0u32;
     loop {
-        let (mut issues, returned_start, total, _url) =
+        if out.len() >= MAX_SEARCH_ISSUES {
+            bail!(
+                "Jira search returned more than {MAX_SEARCH_ISSUES} issues; refusing to continue"
+            );
+        }
+        let (issues, _echoed_start, total, _url) =
             search_page(&client, cfg, jql, start_at, page_size)?;
-        let got = issues.len() as u32;
-        out.append(&mut issues);
-        if got == 0 || returned_start + got >= total {
+        let got = u32::try_from(issues.len()).unwrap_or(u32::MAX);
+        let novel = extend_unique(&mut out, &mut seen, issues);
+        if novel == 0 {
             break;
         }
-        start_at = returned_start + got;
+        match next_search_start(start_at, got, total) {
+            Some(next) => start_at = next,
+            None => break,
+        }
+    }
+    if out.len() > MAX_SEARCH_ISSUES {
+        bail!("Jira search returned more than {MAX_SEARCH_ISSUES} issues; refusing to continue");
     }
     Ok(out)
 }
 
 /// Fetch all comments for one issue (api/2, then api/3 on Cloud-style hosts).
 pub fn fetch_comments(cfg: &JiraConfig, issue_key: &str) -> Result<Vec<IssueComment>> {
+    let issue_key = require_issue_key(issue_key)?;
     let client = http_client()?;
     // Try classic v2 first (Server/DC + Cloud Free still expose it), then v3.
     let mut last_status = None;
@@ -489,10 +613,24 @@ pub fn draft_markdown(
     prefix: &str,
     comments: &[(String, String, String)],
 ) -> String {
+    let id = single_line_field(id);
+    let title = {
+        let flat = single_line_field(title);
+        if flat.is_empty() {
+            "untitled".to_string()
+        } else {
+            flat
+        }
+    };
+    let prefix = single_line_field(prefix);
+    // Keep the HTML comment from being closed by a crafted key.
+    let issue_key = single_line_field(issue_key).replace("--", "-");
     let mut out = format!(
         "---\nid: {id}\ntitle: {title}\nprefix: {prefix}\ntags: []\nsop: none\n---\n\n# {title}\n\n<!-- imported from {issue_key}; edit into a real answer, then move to corpus/responses/ -->\n"
     );
     for (author, created, body_md) in comments {
+        let author = single_line_field(author);
+        let created = single_line_field(created);
         out.push_str(&format!(
             "\n## Comment by {author} ({created})\n\n{}\n",
             body_md.trim()
@@ -513,6 +651,7 @@ pub fn import_jira(
     dry_run: bool,
     prefix: &str,
 ) -> Result<Vec<PathBuf>> {
+    let prefix = crate::config::normalize_prefix(prefix)?;
     let issues = search_all_issues(cfg, jql, max_results)?;
     if !dry_run {
         std::fs::create_dir_all(out_dir)
@@ -520,13 +659,12 @@ pub fn import_jira(
     }
     let mut written = Vec::new();
     for issue in issues {
-        let id = format!(
-            "{}-{}-{}",
-            prefix,
-            slugify(&issue.summary),
-            issue.key.to_lowercase()
-        );
-        let path = out_dir.join(format!("{id}.md"));
+        let path = draft_file_path(out_dir, &prefix, &issue.summary, &issue.key)?;
+        let id = path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .with_context(|| format!("draft name {}", path.display()))?
+            .to_string();
         if dry_run {
             written.push(path);
             continue;
@@ -539,8 +677,9 @@ pub fn import_jira(
                 Ok((c.author, c.created, md))
             })
             .collect::<Result<Vec<_>>>()?;
-        let text = draft_markdown(&id, &issue.key, &issue.summary, prefix, &rendered);
-        std::fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+        let text = draft_markdown(&id, &issue.key, &issue.summary, &prefix, &rendered);
+        crate::fsutil::write_atomic(&path, text.as_bytes())
+            .with_context(|| format!("write {}", path.display()))?;
         written.push(path);
     }
     Ok(written)
@@ -679,7 +818,7 @@ pub fn format_probe(probe: &JiraProbe) -> String {
         CommentBodyFormat::Auto => "auto",
     };
     let mut lines = vec![
-        format!("jira: ok — free REST platform API (no Marketplace apps)"),
+        "jira: ok — free REST platform API (no Marketplace apps)".to_string(),
         format!("  base: {}", probe.base_url),
         format!("  host: {host}"),
         format!("  user: {} ({})", probe.display_name, probe.account),
@@ -732,16 +871,21 @@ fn parse_comment_create_response(json: &str) -> Result<(String, Option<String>)>
 ///
 /// See developer.atlassian.com Cloud platform REST (issue comments) and Server
 /// REST API examples. Auth: Cloud email+API token Basic, or Server PAT header.
-fn comment_post_url(base_url: &str, issue_key: &str, format: CommentBodyFormat) -> String {
+fn comment_post_url(base_url: &str, issue_key: &str, format: CommentBodyFormat) -> Result<String> {
+    let issue_key = require_issue_key(issue_key)?;
     let base = base_url.trim_end_matches('/');
     let api = match format.resolve(base_url) {
         CommentBodyFormat::Adf => "3",
         _ => "2",
     };
-    format!("{base}/rest/api/{api}/issue/{issue_key}/comment")
+    Ok(format!("{base}/rest/api/{api}/issue/{issue_key}/comment"))
 }
 
-fn comment_post_payload(body_wiki: &str, format: CommentBodyFormat, base_url: &str) -> serde_json::Value {
+fn comment_post_payload(
+    body_wiki: &str,
+    format: CommentBodyFormat,
+    base_url: &str,
+) -> serde_json::Value {
     match format.resolve(base_url) {
         CommentBodyFormat::Adf => serde_json::json!({ "body": plain_text_to_adf(body_wiki) }),
         _ => serde_json::json!({ "body": body_wiki }),
@@ -754,10 +898,12 @@ fn build_comment_post_request(
     issue_key: &str,
     body_wiki: &str,
     format: CommentBodyFormat,
-) -> reqwest::Result<reqwest::blocking::Request> {
-    let url = comment_post_url(&cfg.base_url, issue_key, format);
+) -> Result<reqwest::blocking::Request> {
+    let url = comment_post_url(&cfg.base_url, issue_key, format)?;
     let payload = comment_post_payload(body_wiki, format, &cfg.base_url);
-    apply_auth(client.post(&url).json(&payload), &cfg.auth).build()
+    apply_auth(client.post(&url).json(&payload), &cfg.auth)
+        .build()
+        .context("build comment POST")
 }
 
 /// POST a comment via free platform REST (wiki on Server/DC, ADF on Cloud Free).
@@ -779,9 +925,7 @@ pub fn post_issue_comment_with_format(
     body_wiki: &str,
     format: CommentBodyFormat,
 ) -> Result<PostedComment> {
-    if issue_key.trim().is_empty() {
-        bail!("issue key is empty");
-    }
+    let issue_key = require_issue_key(issue_key)?;
     if body_wiki.trim().is_empty() {
         bail!("comment body is empty");
     }
@@ -852,10 +996,10 @@ pub fn post_comment_from_markdown_with_format(
     post_issue_comment_with_format(cfg, issue_key, &wiki, format)
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     const SEARCH_FIXTURE: &str = r#"{
         "expand": "names,schema",
@@ -948,9 +1092,7 @@ mod tests {
         let req = build_comments_request_at(&client, &cfg, "HSP-1", "2").unwrap();
         assert_eq!(req.url().path(), "/rest/api/2/issue/HSP-1/comment");
         assert_eq!(
-            req.headers()
-                .get(reqwest::header::AUTHORIZATION)
-                .unwrap(),
+            req.headers().get(reqwest::header::AUTHORIZATION).unwrap(),
             "Bearer some-pat"
         );
     }
@@ -1063,7 +1205,9 @@ mod tests {
             JiraAuth::Header("Bearer pat".into()),
         );
         let wiki = "h1. Smoke\n\nBody *bold*.";
-        let req = build_comment_post_request(&client, &cfg, "HSP-101", wiki, CommentBodyFormat::Wiki).unwrap();
+        let req =
+            build_comment_post_request(&client, &cfg, "HSP-101", wiki, CommentBodyFormat::Wiki)
+                .unwrap();
         assert_eq!(req.method(), reqwest::Method::POST);
         assert_eq!(req.url().path(), "/rest/api/2/issue/HSP-101/comment");
         let body = String::from_utf8_lossy(req.body().unwrap().as_bytes().unwrap());
@@ -1080,7 +1224,10 @@ mod tests {
         let (id, body) = parse_comment_create_response(COMMENT_CREATE_FIXTURE).unwrap();
         assert_eq!(id, "30001");
         let body = body.unwrap_or_default();
-        assert!(body.contains("self-service") || body.contains("h1"), "{body}");
+        assert!(
+            body.contains("self-service") || body.contains("h1"),
+            "{body}"
+        );
     }
 
     #[test]
@@ -1139,7 +1286,7 @@ mod tests {
         let adf = plain_text_to_adf("line one\n\nline two");
         assert_eq!(adf["type"], "doc");
         assert_eq!(adf["version"], 1);
-        assert!(adf["content"].as_array().unwrap().len() >= 1);
+        assert!(!adf["content"].as_array().unwrap().is_empty());
         let s = adf.to_string();
         assert!(s.contains("line one"));
         assert!(s.contains("line two"));
@@ -1180,7 +1327,113 @@ mod tests {
         .unwrap();
         assert_eq!(req.url().path(), "/rest/api/3/issue/HSP-1/comment");
         let body = String::from_utf8_lossy(req.body().unwrap().as_bytes().unwrap());
-        assert!(body.contains("\"type\":\"doc\"") || body.contains("\"doc\""), "{body}");
+        assert!(
+            body.contains("\"type\":\"doc\"") || body.contains("\"doc\""),
+            "{body}"
+        );
         assert!(body.contains("hello") || body.contains("world"), "{body}");
+    }
+
+    #[test]
+    fn pagination_stops_on_repeat_and_does_not_overflow() {
+        assert_eq!(next_search_start(0, 50, 1_000), Some(50));
+        assert_eq!(next_search_start(50, 50, 1_000), Some(100));
+        assert_eq!(next_search_start(0, 50, 50), None);
+        assert_eq!(next_search_start(0, 0, 100), None);
+        assert_eq!(next_search_start(u32::MAX - 3, 10, u32::MAX), None);
+
+        let mut out = Vec::new();
+        let mut seen = HashSet::new();
+        let mut start = 0u32;
+        let mut rounds = 0u32;
+        let page = vec![
+            IssueSummary {
+                key: "HSP-1".into(),
+                summary: "A".into(),
+            },
+            IssueSummary {
+                key: "HSP-2".into(),
+                summary: "B".into(),
+            },
+        ];
+        loop {
+            rounds += 1;
+            assert!(rounds < 5, "pagination did not stop");
+            let novel = extend_unique(&mut out, &mut seen, page.clone());
+            if novel == 0 {
+                break;
+            }
+            match next_search_start(start, page.len() as u32, u32::MAX) {
+                Some(next) => start = next,
+                None => break,
+            }
+        }
+        assert_eq!(rounds, 2);
+        assert_eq!(out.len(), 2);
+    }
+
+    #[test]
+    fn search_page_size_zero_is_rejected() {
+        let cfg = JiraConfig::new("http://127.0.0.1:9", JiraAuth::Header("Bearer x".into()));
+        let err = search_all_issues(&cfg, "project = HSP", 0).unwrap_err();
+        assert!(err.to_string().contains("non-zero"), "{err}");
+    }
+
+    #[test]
+    fn unsafe_issue_key_is_rejected_before_request() {
+        let client = reqwest::blocking::Client::new();
+        let cfg = JiraConfig::new(
+            "https://jira.example.org",
+            JiraAuth::Header("Bearer pat".into()),
+        );
+        assert!(build_comments_request_at(&client, &cfg, "../admin", "2").is_err());
+        assert!(build_comments_request_at(&client, &cfg, "HSP-1", "99").is_err());
+        assert!(build_comment_post_request(
+            &client,
+            &cfg,
+            "HSP-1/../../x",
+            "body",
+            CommentBodyFormat::Wiki
+        )
+        .is_err());
+        let err = post_issue_comment(&cfg, "../../etc/passwd", "hello body").unwrap_err();
+        let msg = err.to_string();
+        assert!(
+            msg.contains("issue key") || msg.contains("refusing"),
+            "{msg}"
+        );
+        let dir = PathBuf::from("/tmp/canonic-import-root");
+        assert!(draft_file_path(&dir, "resp", "Topic", "../../etc/passwd").is_err());
+        assert!(draft_file_path(&dir, "../escape", "Topic", "HSP-1").is_err());
+        let ok = draft_file_path(&dir, "resp", "Project space is not a backup", "HSP-101").unwrap();
+        assert_eq!(ok.parent(), Some(dir.as_path()));
+        let name = ok.file_name().unwrap().to_str().unwrap();
+        assert!(name.ends_with("-hsp-101.md"), "{name}");
+        assert!(!name.contains('/') && !name.contains(".."), "{name}");
+    }
+
+    #[test]
+    fn draft_markdown_flattens_injected_newlines() {
+        let text = draft_markdown(
+            "resp-x-hsp-1",
+            "HSP-1",
+            "Hello\nid: resp-evil\nprefix: nope",
+            "resp",
+            &[(
+                "Ann\n## pwn".into(),
+                "2026-01-01T00:00:00.000+0000".into(),
+                "body line".into(),
+            )],
+        );
+        assert!(text.lines().any(|l| l.starts_with("id: resp-x-hsp-1")));
+        assert!(!text.lines().any(|l| l.starts_with("id: resp-evil")));
+        assert!(!text.lines().any(|l| l.starts_with("## pwn")));
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("draft.md");
+        std::fs::write(&path, &text).unwrap();
+        let loaded = crate::corpus::load_response(&path).unwrap();
+        assert_eq!(loaded.id, "resp-x-hsp-1");
+        assert_eq!(loaded.prefix.as_deref(), Some("resp"));
+        assert!(!loaded.title.contains('\n'));
     }
 }

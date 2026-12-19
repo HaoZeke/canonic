@@ -18,6 +18,22 @@ fn repo_root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
 }
 
+fn http_status_line(port: u16, request: &str) -> String {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+    let mut stream = TcpStream::connect(("127.0.0.1", port)).expect("connect fixture");
+    stream.set_read_timeout(Some(Duration::from_secs(2))).ok();
+    stream.set_write_timeout(Some(Duration::from_secs(2))).ok();
+    stream.write_all(request.as_bytes()).expect("write request");
+    let mut buf = [0u8; 256];
+    let n = stream.read(&mut buf).unwrap_or(0);
+    String::from_utf8_lossy(&buf[..n])
+        .lines()
+        .next()
+        .unwrap_or("")
+        .to_string()
+}
+
 fn health_ok(base: &str) -> bool {
     Command::new("curl")
         .args(["-sf", &format!("{base}/health")])
@@ -95,6 +111,29 @@ fn free_rest_probe_import_and_comment_via_fixture() {
         return;
     };
     let base = fx.base_url();
+    let auth = "Authorization: Basic YWR2aXNvcjpjYW5vbmljLXRlc3Q=";
+    let bad_start = http_status_line(
+        fx.port,
+        &format!(
+            "GET /rest/api/2/search?jql=project%20%3D%20HSP&startAt=-1&maxResults=10 HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(bad_start.contains("400"), "{bad_start}");
+    let bad_token = http_status_line(
+        fx.port,
+        &format!(
+            "GET /rest/api/2/search?jql=project%20%3D%20HSP&startAt=nope&maxResults=10 HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(bad_token.contains("400"), "{bad_token}");
+    let bad_len = http_status_line(
+        fx.port,
+        &format!(
+            "POST /rest/api/2/issue/HSP-101/comment HTTP/1.1\r\nHost: 127.0.0.1\r\n{auth}\r\nContent-Length: nope\r\nConnection: close\r\n\r\n"
+        ),
+    );
+    assert!(bad_len.contains("400"), "{bad_len}");
+    assert!(health_ok(&base), "fixture died after rejected input");
     let bin = bin();
     let tmp = repo_root().join("target/test-tmp/jira-free-rest");
     let _ = std::fs::create_dir_all(&tmp);
@@ -109,12 +148,12 @@ fn free_rest_probe_import_and_comment_via_fixture() {
         .expect("run jira-probe");
     let stdout = String::from_utf8_lossy(&out.stdout);
     let stderr = String::from_utf8_lossy(&out.stderr);
-    assert!(
-        out.status.success(),
-        "jira-probe failed: {stdout}{stderr}"
-    );
+    assert!(out.status.success(), "jira-probe failed: {stdout}{stderr}");
     assert!(stdout.contains("free REST"), "{stdout}");
-    assert!(stdout.contains("Fixture Advisor") || stdout.contains("advisor"), "{stdout}");
+    assert!(
+        stdout.contains("Fixture Advisor") || stdout.contains("advisor"),
+        "{stdout}"
+    );
 
     // Import dry-run
     let out_dir = tmp.join("imports");
@@ -133,7 +172,10 @@ fn free_rest_probe_import_and_comment_via_fixture() {
         .expect("import dry-run");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "import dry-run: {stdout}");
-    assert!(stdout.contains("hsp-101") || stdout.contains("would import"), "{stdout}");
+    assert!(
+        stdout.contains("hsp-101") || stdout.contains("would import"),
+        "{stdout}"
+    );
     assert!(!stdout.to_lowercase().contains("hsp-103"));
 
     // Real import
