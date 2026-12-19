@@ -43,6 +43,7 @@ pub mod config;
 pub mod convert;
 pub mod corpus;
 pub mod doctor;
+mod fsutil;
 pub mod index;
 pub mod jira_import;
 pub mod lint;
@@ -60,6 +61,7 @@ pub use convert::{
 };
 pub use corpus::{default_corpus_dir, load_response, walk_responses, CannedResponse};
 pub use doctor::{collect_statuses, critical_missing, format_doctor, ToolStatus};
+pub use fsutil::write_atomic;
 pub use index::{
     default_index_dir, find_duplicates, find_duplicates_jaccard, jaccard_similarity, reindex,
     search, self_query_for, tokenize, DedupePair, IndexDoc, SearchHit,

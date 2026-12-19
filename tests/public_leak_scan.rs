@@ -31,7 +31,7 @@ fn denylist() -> Vec<String> {
         format!("for {org}"),
         format!("{cluster}/"),
         format!("on {cluster}"),
-        format!("Dutch national e-infrastructure"),
+        "Dutch national e-infrastructure".to_string(),
         org.clone(),
         cluster,
         cluster_up,

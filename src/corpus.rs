@@ -44,7 +44,9 @@ pub fn walk_responses(root: &Path) -> Result<Vec<CannedResponse>> {
         .filter_map(|e| e.ok())
     {
         let path = entry.path();
-        if !path.is_file() {
+        // `file_type` does not follow symlinks. `Path::is_file` does, and would
+        // pull a linked file from outside the corpus into search and check output.
+        if !entry.file_type().is_file() {
             continue;
         }
         if path.extension().and_then(|e| e.to_str()) != Some("md") {
@@ -52,14 +54,52 @@ pub fn walk_responses(root: &Path) -> Result<Vec<CannedResponse>> {
         }
         out.push(load_response(path)?);
     }
-    out.sort_by(|a, b| a.id.cmp(&b.id));
+    out.sort_by(|a, b| a.id.cmp(&b.id).then_with(|| a.path.cmp(&b.path)));
     Ok(out)
+}
+
+/// Read a regular file without following a symlink that wins a replace race.
+pub(crate) fn read_regular_bytes(path: &Path) -> Result<Vec<u8>> {
+    let meta = fs::symlink_metadata(path).with_context(|| format!("stat {}", path.display()))?;
+    if !meta.file_type().is_file() {
+        bail!(
+            "refusing to read non-regular file {} (symlink or special)",
+            path.display()
+        );
+    }
+    read_regular_bytes_opened(path)
+}
+
+#[cfg(target_os = "linux")]
+fn read_regular_bytes_opened(path: &Path) -> Result<Vec<u8>> {
+    use std::io::Read;
+    use std::os::unix::fs::OpenOptionsExt;
+    // Linux O_NOFOLLOW. Do not pass this value on other unixes.
+    const O_NOFOLLOW: i32 = 0x20000;
+    let mut file = fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(O_NOFOLLOW)
+        .open(path)
+        .with_context(|| format!("open {}", path.display()))?;
+    let mut buf = Vec::new();
+    file.read_to_end(&mut buf)
+        .with_context(|| format!("read {}", path.display()))?;
+    Ok(buf)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn read_regular_bytes_opened(path: &Path) -> Result<Vec<u8>> {
+    fs::read(path).with_context(|| format!("read {}", path.display()))
+}
+
+fn read_regular_text(path: &Path) -> Result<String> {
+    let bytes = read_regular_bytes(path)?;
+    String::from_utf8(bytes).with_context(|| format!("utf-8 {}", path.display()))
 }
 
 /// Load a single markdown file into a [`CannedResponse`].
 pub fn load_response(path: &Path) -> Result<CannedResponse> {
-    let raw = fs::read_to_string(path)
-        .with_context(|| format!("read canned response {}", path.display()))?;
+    let raw = read_regular_text(path)?;
     let stem = path
         .file_stem()
         .and_then(|s| s.to_str())
@@ -73,10 +113,7 @@ pub fn load_response(path: &Path) -> Result<CannedResponse> {
         .cloned()
         .or_else(|| first_heading(&content))
         .unwrap_or_else(|| id.clone());
-    let tags = fm
-        .get("tags")
-        .map(|s| parse_tags(s))
-        .unwrap_or_default();
+    let tags = fm.get("tags").map(|s| parse_tags(s)).unwrap_or_default();
     let prefix = fm.get("prefix").cloned().filter(|s| !s.is_empty());
     let sop = fm.get("sop").cloned().filter(|s| !s.is_empty());
 
@@ -183,5 +220,29 @@ mod tests {
         assert_eq!(docs.len(), 2);
         assert_eq!(docs[0].id, "one");
         assert_eq!(docs[1].id, "two");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn walk_skips_symlinks_and_sorts_by_id() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let outside = dir.path().join("secret.md");
+        fs::write(&outside, "# Secret\n\ntoken-secret-value\n").unwrap();
+        let corpus = dir.path().join("corpus");
+        fs::create_dir(&corpus).unwrap();
+        symlink(&outside, corpus.join("linked.md")).unwrap();
+        fs::write(corpus.join("b.md"), "# B\n").unwrap();
+        fs::write(corpus.join("a.md"), "# A\n").unwrap();
+        let docs = walk_responses(&corpus).unwrap();
+        assert_eq!(docs.len(), 2);
+        assert_eq!(docs[0].id, "a");
+        assert_eq!(docs[1].id, "b");
+        assert!(docs.iter().all(|d| !d.body.contains("token-secret-value")));
+        let err = load_response(&corpus.join("linked.md")).unwrap_err();
+        assert!(
+            err.to_string().contains("non-regular") || err.to_string().contains("symlink"),
+            "{err}"
+        );
     }
 }

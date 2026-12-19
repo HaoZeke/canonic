@@ -14,6 +14,7 @@ use canonic::jira_import::{
 use canonic::lint::{format_report, lint_paths, LintEngine};
 use canonic::scaffold::{promote_to_corpus, write_scaffold, ScaffoldOptions};
 use canonic::tui::run_tui_with_prefix;
+use canonic::write_atomic;
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -226,13 +227,7 @@ fn run() -> Result<ExitCode> {
             }
             for d in docs {
                 let sop = d.sop.as_deref().unwrap_or("-");
-                println!(
-                    "{}\t{}\tsop={}\t{}",
-                    d.id,
-                    d.title,
-                    sop,
-                    d.path.display()
-                );
+                println!("{}\t{}\tsop={}\t{}", d.id, d.title, sop, d.path.display());
             }
             Ok(ExitCode::SUCCESS)
         }
@@ -314,7 +309,7 @@ fn run() -> Result<ExitCode> {
                 let jira = convert_path_to_jira(p)?;
                 if write {
                     let out = p.with_extension("jira.txt");
-                    std::fs::write(&out, &jira)
+                    write_atomic(&out, jira.as_bytes())
                         .with_context(|| format!("write {}", out.display()))?;
                     eprintln!("wrote {}", out.display());
                 } else {
@@ -439,7 +434,11 @@ fn run() -> Result<ExitCode> {
             let out_dir = out.unwrap_or_else(default_import_dir);
             let paths = import_jira(&cfg, &jql, &out_dir, max_results, dry_run, &prefix)?;
             let verb = if dry_run { "would import" } else { "imported" };
-            println!("{verb} {} issue(s) into {}:", paths.len(), out_dir.display());
+            println!(
+                "{verb} {} issue(s) into {}:",
+                paths.len(),
+                out_dir.display()
+            );
             for p in &paths {
                 println!("  {}", p.display());
             }
@@ -459,9 +458,8 @@ fn run() -> Result<ExitCode> {
         } => {
             let cfg = JiraConfig::from_canonic(&file_cfg)?;
             let format = CommentBodyFormat::from(body_format);
-            let posted = post_comment_from_markdown_with_format(
-                &cfg, &issue, &path, dry_run, format,
-            )?;
+            let posted =
+                post_comment_from_markdown_with_format(&cfg, &issue, &path, dry_run, format)?;
             let resolved = format.resolve(&cfg.base_url);
             if dry_run {
                 println!(

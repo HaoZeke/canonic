@@ -7,8 +7,8 @@ authors:
     affiliation: "University of Iceland"
     email: "rgoswami@ieee.org"
 title: "canonic"
-version: 0.1.0
-date-released: "2026-07-07"
+version: 0.1.1
+date-released: "2026-12-19"
 license: MIT
 repository-code: https://github.com/HaoZeke/canonic
 url: "https://canonic.rgoswami.me"

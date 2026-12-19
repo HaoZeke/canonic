@@ -119,7 +119,8 @@ pub fn write_scaffold(dir: &Path, opts: &ScaffoldOptions, force: bool) -> Result
             path.display()
         );
     }
-    fs::write(&path, text).with_context(|| format!("write {}", path.display()))?;
+    crate::fsutil::write_atomic(&path, text.as_bytes())
+        .with_context(|| format!("write {}", path.display()))?;
     Ok(path)
 }
 
@@ -154,7 +155,10 @@ pub fn promote_to_corpus(
         );
     }
     let doc = load_response(src)?;
-    let dest = dest_dir.join(format!("{}.md", doc.id));
+    let name = format!("{}.md", doc.id);
+    crate::fsutil::reject_unsafe_file_name(&name)
+        .with_context(|| format!("response id `{}` is not a safe file name", doc.id))?;
+    let dest = dest_dir.join(name);
     if dest.exists() && !force {
         bail!(
             "refusing to overwrite published response {} (pass --force to replace)",
@@ -162,13 +166,9 @@ pub fn promote_to_corpus(
         );
     }
     fs::create_dir_all(dest_dir).with_context(|| format!("create {}", dest_dir.display()))?;
-    fs::copy(src, &dest).with_context(|| {
-        format!(
-            "copy {} → {}",
-            src.display(),
-            dest.display()
-        )
-    })?;
+    let bytes = crate::corpus::read_regular_bytes(src)?;
+    crate::fsutil::write_atomic(&dest, &bytes)
+        .with_context(|| format!("write {} -> {}", src.display(), dest.display()))?;
     let after = check_response_path(&dest, prefix)?;
     if !after.ok() {
         let _ = fs::remove_file(&dest);
@@ -202,8 +202,7 @@ mod tests {
             sop: "none".into(),
             tags: vec!["storage".into()],
             body: Some(
-                "Shared project storage is for active working data, not long-term backup."
-                    .into(),
+                "Shared project storage is for active working data, not long-term backup.".into(),
             ),
         };
         let md = scaffold_markdown(&opts).unwrap();
@@ -253,8 +252,7 @@ mod tests {
         let dest = dir.path().join("out");
         let err = promote_to_corpus(&src, &dest, false, DEFAULT_PREFIX).unwrap_err();
         assert!(
-            err.to_string().contains("quality check failed")
-                || err.to_string().contains("refuse"),
+            err.to_string().contains("quality check failed") || err.to_string().contains("refuse"),
             "{err}"
         );
     }
@@ -281,5 +279,35 @@ mod tests {
             "resp-module-environments.md"
         );
         assert!(check_response_path(&dest, DEFAULT_PREFIX).unwrap().ok());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn promote_does_not_write_through_dest_symlink() {
+        use std::os::unix::fs::symlink;
+        let dir = tempdir().unwrap();
+        let opts = ScaffoldOptions {
+            title: "Module environments".into(),
+            id: Some("resp-module-environments".into()),
+            prefix: DEFAULT_PREFIX.into(),
+            sop: "none".into(),
+            tags: vec![],
+            body: Some("Load the module system before running jobs.".into()),
+        };
+        let imports = dir.path().join("imports");
+        let responses = dir.path().join("responses");
+        fs::create_dir_all(&responses).unwrap();
+        let src = write_scaffold(&imports, &opts, false).unwrap();
+        let outside = dir.path().join("outside.md");
+        fs::write(&outside, "original").unwrap();
+        let link = responses.join("resp-module-environments.md");
+        symlink(&outside, &link).unwrap();
+        let dest = promote_to_corpus(&src, &responses, true, DEFAULT_PREFIX).unwrap();
+        assert_eq!(fs::read_to_string(&outside).unwrap(), "original");
+        assert!(!fs::symlink_metadata(&dest)
+            .unwrap()
+            .file_type()
+            .is_symlink());
+        assert!(fs::read_to_string(&dest).unwrap().contains("prefix: resp"));
     }
 }

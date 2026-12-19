@@ -49,19 +49,24 @@ pub fn check_responses(docs: &[CannedResponse], prefix: &str) -> CheckReport {
     for doc in docs {
         findings.extend(check_one(doc, prefix));
     }
-    // Duplicate ids across corpus
-    let mut seen: std::collections::HashMap<&str, &Path> = std::collections::HashMap::new();
-    for doc in docs {
+    // Duplicate ids. Sort by id then path so the "also used by" path does not
+    // depend on directory iteration order.
+    let mut order: Vec<usize> = (0..docs.len()).collect();
+    order.sort_by(|&i, &j| {
+        docs[i]
+            .id
+            .cmp(&docs[j].id)
+            .then_with(|| docs[i].path.cmp(&docs[j].path))
+    });
+    let mut seen: std::collections::BTreeMap<&str, &Path> = std::collections::BTreeMap::new();
+    for i in order {
+        let doc = &docs[i];
         if let Some(prev) = seen.insert(doc.id.as_str(), doc.path.as_path()) {
             findings.push(CheckFinding {
                 path: doc.path.display().to_string(),
                 id: doc.id.clone(),
                 code: "duplicate-id".into(),
-                message: format!(
-                    "id `{}` also used by {}",
-                    doc.id,
-                    prev.display()
-                ),
+                message: format!("id `{}` also used by {}", doc.id, prev.display()),
             });
         }
     }
@@ -88,11 +93,7 @@ fn check_one(doc: &CannedResponse, prefix: &str) -> Vec<CheckFinding> {
         ));
     }
 
-    let stem = doc
-        .path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("");
+    let stem = doc.path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
     if stem != doc.id {
         out.push(finding(
             &path,
@@ -287,5 +288,27 @@ mod tests {
         b.path = PathBuf::from("other/resp-a.md");
         let r = check_responses(&[a, b], DEFAULT_PREFIX);
         assert!(r.findings.iter().any(|f| f.code == "duplicate-id"));
+    }
+
+    #[test]
+    fn duplicate_id_message_uses_sorted_paths() {
+        let mut later = doc(
+            "resp-a",
+            Some(DEFAULT_PREFIX),
+            Some("none"),
+            "x\n\nRegards,\nSupport Team\n",
+        );
+        later.path = PathBuf::from("z/resp-a.md");
+        let mut earlier = later.clone();
+        earlier.path = PathBuf::from("a/resp-a.md");
+        let r = check_responses(&[later, earlier], DEFAULT_PREFIX);
+        let dup: Vec<_> = r
+            .findings
+            .iter()
+            .filter(|f| f.code == "duplicate-id")
+            .collect();
+        assert_eq!(dup.len(), 1, "{:?}", r.findings);
+        assert!(dup[0].path.contains("z/resp-a.md"), "{}", dup[0].path);
+        assert!(dup[0].message.contains("a/resp-a.md"), "{}", dup[0].message);
     }
 }
