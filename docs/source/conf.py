@@ -63,7 +63,7 @@ html_context = {
     "source_user": "HaoZeke",
     "source_repo": "canonic",
     "source_version": "main",
-    "source_docs_path": "/docs/source/",
+    "source_docs_path": "/docs/orgmode/",
 }
 
 html_theme_options = {
@@ -138,5 +138,13 @@ def _ensure_sitemap(app, exception):
     )
     sm.write_text(xml, encoding="utf-8")
 
+def _link_org_chapter(app, pagename, templatename, context, doctree):
+    """Point the edit link at the chapter, omitting generated reference pages."""
+    chapter = Path(app.srcdir).parent / "orgmode" / f"{pagename}.org"
+    if context.get("page_source_suffix"):
+        context["page_source_suffix"] = ".org" if chapter.is_file() else None
+
+
 def setup(app):
+    app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)
