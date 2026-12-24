@@ -47,7 +47,8 @@ Rust crate reference
 .. toctree::
    :maxdepth: 2
 
-   crates/canonic/lib
+   Library <crates/canonic/lib>
+   Command line <crates/canonic/main>
 """
 
 html_theme = "shibuya"
@@ -63,7 +64,7 @@ html_context = {
     "source_user": "HaoZeke",
     "source_repo": "canonic",
     "source_version": "main",
-    "source_docs_path": "/docs/source/",
+    "source_docs_path": "/docs/orgmode/",
 }
 
 html_theme_options = {
@@ -138,5 +139,53 @@ def _ensure_sitemap(app, exception):
     )
     sm.write_text(xml, encoding="utf-8")
 
+def _link_org_chapter(app, pagename, templatename, context, doctree):
+    """Point the edit link at the chapter, omitting generated reference pages."""
+    chapter = Path(app.srcdir).parent / "orgmode" / f"{pagename}.org"
+    if context.get("page_source_suffix"):
+        context["page_source_suffix"] = ".org" if chapter.is_file() else None
+
+
+# The crate index only covers local items. Keep unresolved local names visible.
+_RUST_TYPES = {
+    "AsRef": "https://doc.rust-lang.org/std/convert/trait.AsRef.html",
+    "Default": "https://doc.rust-lang.org/std/default/trait.Default.html",
+    "From": "https://doc.rust-lang.org/std/convert/trait.From.html",
+    "Into": "https://doc.rust-lang.org/std/convert/trait.Into.html",
+    "KeyCode": "https://docs.rs/crossterm/0.28.1/crossterm/event/enum.KeyCode.html",
+    "KeyModifiers": "https://docs.rs/crossterm/0.28.1/crossterm/event/struct.KeyModifiers.html",
+    "ListState": "https://docs.rs/ratatui/0.30.2/ratatui/widgets/struct.ListState.html",
+    "Option": "https://doc.rust-lang.org/std/option/enum.Option.html",
+    "Path": "https://doc.rust-lang.org/std/path/struct.Path.html",
+    "PathBuf": "https://doc.rust-lang.org/std/path/struct.PathBuf.html",
+    "Result": "https://docs.rs/anyhow/1.0.103/anyhow/type.Result.html",
+    "Self": "https://doc.rust-lang.org/std/keyword.SelfTy.html",
+    "String": "https://doc.rust-lang.org/std/string/struct.String.html",
+    "Vec": "https://doc.rust-lang.org/std/vec/struct.Vec.html",
+    "bool": "https://doc.rust-lang.org/std/primitive.bool.html",
+    "f64": "https://doc.rust-lang.org/std/primitive.f64.html",
+    "serde_json": "https://docs.rs/serde_json/1.0.150/serde_json/",
+    "str": "https://doc.rust-lang.org/std/primitive.str.html",
+    "u16": "https://doc.rust-lang.org/std/primitive.u16.html",
+    "u32": "https://doc.rust-lang.org/std/primitive.u32.html",
+    "u8": "https://doc.rust-lang.org/std/primitive.u8.html",
+    "usize": "https://doc.rust-lang.org/std/primitive.usize.html",
+}
+
+
+def _rust_reference(_app, _env, node, content):
+    from docutils import nodes
+
+    if node.get("refdomain") == "rust" and (url := _RUST_TYPES.get(node["reftarget"])):
+        return nodes.reference("", "", content, refuri=url)
+    return None
+
+
 def setup(app):
+    from pygments.lexers import RustLexer
+
+    # A no_run example is Rust source that rustdoc compiles without executing.
+    app.add_lexer("no_run", RustLexer)
+    app.connect("missing-reference", _rust_reference)
+    app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)

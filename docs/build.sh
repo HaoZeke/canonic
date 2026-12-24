@@ -70,6 +70,13 @@ rm -rf "$BUILD"
 # sphinxcontrib-rust regenerates docs/source/crates/ during this step
 sphinx-build -b html -n "$SRC" "$BUILD" 2>&1
 
+if command -v pandoc >/dev/null 2>&1; then
+  pandoc -f org -t html5 --standalone docs/404.org -o "$BUILD/404.html"
+elif command -v emacs >/dev/null 2>&1; then
+  MANUAL_BUILD="$BUILD" emacs --batch -Q docs/404.org --eval "(require 'ox-html)" \
+    --eval '(org-export-to-file (quote html) (expand-file-name "404.html" (getenv "MANUAL_BUILD")))'
+fi
+
 echo ""
 echo "OK: open $BUILD/index.html"
 echo "    Rust API: $BUILD/api.html (and $BUILD/crates/…)"
