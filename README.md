@@ -64,7 +64,7 @@ Prose is authored in **org-mode** under `docs/orgmode/` (same pattern as nimvaul
 
 ## Install
 
-Primary path for a public clone (Rust 1.85+; matches locked clap / harper-core):
+Primary path for a public clone (Rust 1.96+; matches locked clap / harper-core):
 
 ```bash
 cargo install --git https://github.com/HaoZeke/canonic --locked
@@ -81,7 +81,7 @@ cargo build --release
 
 | Tool | Role |
 |------|------|
-| [Rust](https://rustup.rs/) (1.85+) | Build / install the CLI |
+| [Rust](https://rustup.rs/) (1.96+) | Build / install the CLI |
 | [pandoc](https://pandoc.org/) | `convert` - markdown → `jira` writer |
 | [Vale](https://vale.sh/) | optional style lint |
 | Harper | **in-process `harper-core`** (linked); optional CLI on `PATH` |

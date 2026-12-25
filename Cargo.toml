@@ -2,7 +2,8 @@
 name = "canonic"
 version = "0.1.1"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.96"
+publish = false
 description = "Versioned Jira canned-response corpus: markdown source of truth, pandoc jira convert, quality checks, Tantivy search/dedupe"
 license = "MIT"
 authors = ["Rohit Goswami <rgoswami@ieee.org>"]
@@ -12,13 +13,6 @@ documentation = "https://github.com/HaoZeke/canonic#readme"
 readme = "README.md"
 keywords = ["jira", "canned-responses", "tantivy", "markdown", "support"]
 categories = ["command-line-utilities", "text-processing"]
-exclude = [
-    ".claude/",
-    ".codex/",
-    ".venv-docs/",
-    "docs/build/",
-    "target/",
-]
 
 [[bin]]
 name = "canonic"
@@ -28,7 +22,7 @@ path = "src/main.rs"
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 crossterm = "0.28"
-harper-core = "2.5"
+harper-core = { version = "3.2", default-features = false, features = ["concurrent"] }
 ratatui = "0.30"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
