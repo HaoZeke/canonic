@@ -184,11 +184,18 @@ fn published_corpus_is_demo_and_check_clean() {
         .map(|e| e.path())
         .filter(|p| p.extension().map(|x| x == "md").unwrap_or(false))
         .collect();
-    assert!(!md.is_empty(), "need at least one published demo response for CI");
+    assert!(
+        !md.is_empty(),
+        "need at least one published demo response for CI"
+    );
 
     for path in &md {
         let text = fs::read_to_string(path).unwrap();
-        assert!(text.contains("prefix: resp"), "{} missing prefix", path.display());
+        assert!(
+            text.contains("prefix: resp"),
+            "{} missing prefix",
+            path.display()
+        );
         assert!(
             text.contains("Support Team"),
             "{} must use generic Support Team sign-off",

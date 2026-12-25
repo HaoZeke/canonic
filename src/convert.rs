@@ -69,8 +69,7 @@ pub fn convert_jira_to_markdown(jira: &str) -> Result<String> {
 
 /// Read a markdown file and convert to Jira markup.
 pub fn convert_path_to_jira(path: &Path) -> Result<String> {
-    let md = std::fs::read_to_string(path)
-        .with_context(|| format!("read {}", path.display()))?;
+    let md = std::fs::read_to_string(path).with_context(|| format!("read {}", path.display()))?;
     convert_markdown_to_jira(&md)
 }
 
@@ -122,8 +121,7 @@ mod tests {
             return;
         }
         let markdown =
-            convert_jira_to_markdown("h1. Password reset\n\nUse *self-service* portal.\n")
-                .unwrap();
+            convert_jira_to_markdown("h1. Password reset\n\nUse *self-service* portal.\n").unwrap();
         assert!(markdown.contains("# Password reset"), "{markdown:?}");
         assert!(markdown.contains("**self-service**"), "{markdown:?}");
     }

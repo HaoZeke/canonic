@@ -115,9 +115,7 @@ pub fn normalize_prefix(raw: &str) -> Result<String> {
         .chars()
         .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
     {
-        bail!(
-            "prefix must be lowercase ascii letters, digits, or '-' (got `{p}`)"
-        );
+        bail!("prefix must be lowercase ascii letters, digits, or '-' (got `{p}`)");
     }
     Ok(p.to_string())
 }
@@ -147,10 +145,7 @@ struct CliOverrides {
 }
 
 /// Load layered config: defaults → `canonic.toml` → `canonic.local.toml` → CLI.
-pub fn load_config(
-    explicit: Option<&Path>,
-    cli_prefix: Option<&str>,
-) -> Result<CanonicConfig> {
+pub fn load_config(explicit: Option<&Path>, cli_prefix: Option<&str>) -> Result<CanonicConfig> {
     let primary = if let Some(p) = explicit {
         if !p.is_file() {
             bail!("config file not found: {}", p.display());
@@ -179,24 +174,19 @@ pub fn load_config(
         }));
     }
 
-    let mut cfg: CanonicConfig = figment
-        .extract()
-        .with_context(|| {
-            if let Some(ref p) = primary {
-                format!("load canonic config from {}", p.display())
-            } else {
-                "load canonic config (defaults only; no canonic.toml found)".into()
-            }
-        })?;
+    let mut cfg: CanonicConfig = figment.extract().with_context(|| {
+        if let Some(ref p) = primary {
+            format!("load canonic config from {}", p.display())
+        } else {
+            "load canonic config (defaults only; no canonic.toml found)".into()
+        }
+    })?;
     cfg.source_path = primary;
     cfg.validate()
 }
 
 /// Convenience: prefix after a full load (defaults + files + optional CLI).
-pub fn resolve_prefix(
-    cli_prefix: Option<&str>,
-    config: &CanonicConfig,
-) -> Result<String> {
+pub fn resolve_prefix(cli_prefix: Option<&str>, config: &CanonicConfig) -> Result<String> {
     if let Some(p) = cli_prefix {
         return normalize_prefix(p);
     }
@@ -257,10 +247,7 @@ mod tests {
         .unwrap();
         let cfg = load_config(Some(&primary), None).unwrap();
         assert_eq!(cfg.prefix, "resp");
-        assert_eq!(
-            cfg.jira.base_url.as_deref(),
-            Some("https://local.example")
-        );
+        assert_eq!(cfg.jira.base_url.as_deref(), Some("https://local.example"));
         assert!(cfg.jira.is_configured());
     }
 

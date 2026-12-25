@@ -47,11 +47,23 @@ fn logo_and_favicon_svgs_are_real_artwork() {
 #[test]
 fn sphinx_conf_wires_shibuya_branding() {
     let conf = fs::read_to_string(repo_root().join("docs/source/conf.py")).unwrap();
-    assert!(conf.contains("html_theme = \"shibuya\""), "html_theme must be shibuya");
+    assert!(
+        conf.contains("html_theme = \"shibuya\""),
+        "html_theme must be shibuya"
+    );
     assert!(conf.contains("html_favicon"), "favicon must be set");
-    assert!(conf.contains("html_logo") || conf.contains("light_logo"), "logo path required");
-    assert!(conf.contains("light_logo") && conf.contains("dark_logo"), "Shibuya light/dark logos");
-    assert!(conf.contains("accent_color"), "accent_color for Shibuya chrome");
+    assert!(
+        conf.contains("html_logo") || conf.contains("light_logo"),
+        "logo path required"
+    );
+    assert!(
+        conf.contains("light_logo") && conf.contains("dark_logo"),
+        "Shibuya light/dark logos"
+    );
+    assert!(
+        conf.contains("accent_color"),
+        "accent_color for Shibuya chrome"
+    );
     assert!(
         conf.contains("HaoZeke") && conf.contains("canonic"),
         "GitHub/source context for this repo"
@@ -109,7 +121,10 @@ fn docs_requirements_and_build_entry_exist() {
 fn landing_page_has_product_ux_structure() {
     let index = fs::read_to_string(repo_root().join("docs/orgmode/index.org")).unwrap();
     assert!(index.contains("cn-hero"), "landing hero class");
-    assert!(index.contains("cn-hero-cta") || index.contains("cn-btn"), "hero CTAs");
+    assert!(
+        index.contains("cn-hero-cta") || index.contains("cn-btn"),
+        "hero CTAs"
+    );
     assert!(index.contains("cn-flow"), "workflow flow strip");
     assert!(
         index.contains("canonic.toml") || index.contains("{prefix}"),
@@ -145,14 +160,23 @@ fn landing_page_has_product_ux_structure() {
 #[test]
 fn architecture_and_api_pages_ship_visuals_and_embedded_rust_api() {
     let arch = fs::read_to_string(repo_root().join("docs/orgmode/architecture.org")).unwrap();
-    assert!(arch.contains("architecture.svg"), "architecture page needs diagram");
-    assert!(arch.contains("modules.svg"), "architecture page needs module map");
+    assert!(
+        arch.contains("architecture.svg"),
+        "architecture page needs diagram"
+    );
+    assert!(
+        arch.contains("modules.svg"),
+        "architecture page needs module map"
+    );
     let api = fs::read_to_string(repo_root().join("docs/orgmode/api.org")).unwrap();
     assert!(
         api.contains("sphinxcontrib-rust") || api.contains("sphinxcontrib_rust"),
         "API page must document sphinxcontrib-rust embed (rgpot pattern)"
     );
-    assert!(!api.contains("rustdoc/canonic/index.html"), "must not link a side cargo-doc tree");
+    assert!(
+        !api.contains("rustdoc/canonic/index.html"),
+        "must not link a side cargo-doc tree"
+    );
     assert!(api.contains("cn-mod-grid") || api.contains("Module map"));
     let arch_svg = static_dir().join("architecture.svg");
     let mod_svg = static_dir().join("modules.svg");
@@ -163,11 +187,20 @@ fn architecture_and_api_pages_ship_visuals_and_embedded_rust_api() {
         build.contains("sphinx-rustdocgen") || build.contains("sphinxcontrib"),
         "docs build must use sphinx-rustdocgen / sphinxcontrib-rust"
     );
-    assert!(!build.contains("cargo doc"), "docs build must not ship a separate cargo doc tree");
+    assert!(
+        !build.contains("cargo doc"),
+        "docs build must not ship a separate cargo doc tree"
+    );
     let conf = fs::read_to_string(repo_root().join("docs/source/conf.py")).unwrap();
     assert!(conf.contains("dark_code"), "Shibuya dark_code for code UX");
-    assert!(conf.contains("sphinxcontrib_rust"), "conf must enable sphinxcontrib_rust");
-    assert!(conf.contains("rust_crates"), "conf must declare rust_crates");
+    assert!(
+        conf.contains("sphinxcontrib_rust"),
+        "conf must enable sphinxcontrib_rust"
+    );
+    assert!(
+        conf.contains("rust_crates"),
+        "conf must declare rust_crates"
+    );
     assert!(conf.contains("architecture") && conf.contains("api"));
     let req = fs::read_to_string(repo_root().join("docs/requirements.txt")).unwrap();
     assert!(req.contains("sphinxcontrib-rust"));

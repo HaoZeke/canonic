@@ -109,13 +109,19 @@ fn tutorial_capture_writes_measured_session() {
     let session = root.join("docs/source/_generated/tutorial-session.txt");
     assert!(session.is_file(), "missing {session:?}");
     let body = fs::read_to_string(&session).unwrap();
-    assert!(body.contains("$ canonic list"), "session missing list header: {body}");
+    assert!(
+        body.contains("$ canonic list"),
+        "session missing list header: {body}"
+    );
     assert!(
         body.contains("resp-demo-shared-quota"),
         "session missing demo id: {body}"
     );
     assert!(body.contains("$ canonic check"), "session missing check");
-    assert!(body.contains("0 finding"), "session check not clean: {body}");
+    assert!(
+        body.contains("0 finding"),
+        "session check not clean: {body}"
+    );
     assert!(
         body.contains("shared quota") || body.contains("resp-demo-shared-quota"),
         "session missing search/demo content"
@@ -127,7 +133,6 @@ fn tutorial_capture_writes_measured_session() {
 
 #[test]
 fn tutorial_run_script_drives_real_binary() {
-
     let root = repo_root();
     let script = root.join("scripts/tutorial-run.sh");
     let bin = bin();
