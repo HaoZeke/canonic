@@ -4,6 +4,12 @@ All notable changes to `canonic` appear in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this repository follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.1.3] - 2026-12-30
+
+### Fixed
+
+- Aligned `CITATION.cff`, `flake.nix`, and Sphinx `release` version metadata with `Cargo.toml`.
+
 ## [0.1.2] - 2026-12-30
 
 ### Fixed
