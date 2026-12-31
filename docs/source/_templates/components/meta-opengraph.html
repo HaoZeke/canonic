@@ -1,7 +1,8 @@
 {%- if "sphinxext.opengraph" not in _sphinx_extensions -%}
-  {%- set default_desc = "Deterministic canonical serialization, validation, and schema tooling for structured scientific and software artifacts." -%}
+  {%- set default_desc = "Versioned Jira canned-response corpus: Markdown under a shared prefix, pandoc convert, quality checks, and Tantivy search." -%}
   {%- set page_desc = (meta.description|replace('\n', ' ') if (meta and meta.description) else default_desc) -%}
   {%- set og_img = "https://canonic.rgoswami.me/_static/og-card.png" -%}
+  {%- set og_alt = "canonic social preview card on a dark teal background introducing the versioned Jira canned-response corpus tool." -%}
   <meta name="description" content="{{ page_desc|e }}"/>
   <meta property="og:type" content="website"/>
   <meta property="og:site_name" content="canonic"/>
@@ -11,12 +12,14 @@
   <meta property="og:title" content="{{ title|striptags|e }}"/>
   <meta property="og:description" content="{{ page_desc|e }}"/>
   <meta property="og:image" content="{{ og_img }}"/>
+  <meta property="og:image:alt" content="{{ og_alt }}"/>
   <meta property="og:image:width" content="1200"/>
   <meta property="og:image:height" content="630"/>
   <meta name="twitter:card" content="summary_large_image"/>
   <meta name="twitter:title" content="{{ title|striptags|e }}"/>
   <meta name="twitter:description" content="{{ page_desc|e }}"/>
   <meta name="twitter:image" content="{{ og_img }}"/>
+  <meta name="twitter:image:alt" content="{{ og_alt }}"/>
   <script type="application/ld+json">
   {
     "@context": "https://schema.org",
@@ -26,7 +29,7 @@
     "operatingSystem": "Cross-platform",
     "url": "https://canonic.rgoswami.me/",
     "codeRepository": "https://github.com/HaoZeke/canonic",
-    "description": "Deterministic canonical serialization, validation, and schema tooling for structured scientific and software artifacts.",
+    "description": "Versioned Jira canned-response corpus: Markdown under a shared prefix, pandoc convert, quality checks, and Tantivy search.",
     "author": {
       "@type": "Person",
       "name": "Rohit Goswami",
