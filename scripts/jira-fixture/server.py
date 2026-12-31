@@ -21,7 +21,7 @@ from urllib.parse import parse_qs, urlparse
 
 import os
 
-HOST = "0.0.0.0"
+HOST = os.environ.get("CANONIC_JIRA_FIXTURE_HOST", "127.0.0.1")
 PORT = int(os.environ.get("CANONIC_JIRA_FIXTURE_PORT", "8080"))
 
 # Disposable fixture-only credentials (local container smoke — not production secrets).

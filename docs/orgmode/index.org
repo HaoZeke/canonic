@@ -3,6 +3,9 @@
 #+OPTIONS: toc:nil todo:nil num:nil author:nil title:nil ^:nil
 
 #+begin_export rst
+canonic: versioned Jira canned-response corpus
+==============================================
+
 .. raw:: html
 
    <div class="cn-hero">
@@ -33,7 +36,7 @@
    </div>
 
 Why canonic
-===========
+-----------
 
 Shared support answers should live in git, not only in Jira comments.
 **canonic** treats version-controlled markdown under ``corpus/responses/`` as the
@@ -42,7 +45,7 @@ writer, lint with Vale or in-process Harper, and search or dedupe with a local
 Tantivy index.
 
 Workflow at a glance
---------------------
+~~~~~~~~~~~~~~~~~~~~
 
 .. raw:: html
 
@@ -81,7 +84,7 @@ Workflow at a glance
    </div>
 
 What you need → what you run
-----------------------------
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 .. grid:: 1 2 2 2
    :gutter: 2
@@ -123,7 +126,7 @@ What you need → what you run
          <ul class="cn-cmd-list"><li>canonic import-jira "JQL"</li></ul>
 
 Install
-=======
+-------
 
 .. code:: shell
 
@@ -136,7 +139,7 @@ optional `Vale <https://vale.sh/>`_ for style lint (Harper is linked in-process)
 Run ``canonic doctor`` to see what the environment can already do.
 
 First canned response
-=====================
+---------------------
 
 .. raw:: html
 
@@ -174,7 +177,7 @@ First canned response
 Walk the demos end-to-end: :doc:`tutorial`. Full command reference: :doc:`usage`.
 
 Documentation map
-=================
+-----------------
 
 .. grid:: 1 2 2 2
    :gutter: 2
@@ -221,7 +224,7 @@ Documentation map
    api
 
 Source & license
-================
+----------------
 
 - Repository: https://github.com/HaoZeke/canonic
 - License: MIT - see ``LICENSE``

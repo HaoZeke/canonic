@@ -160,14 +160,15 @@ fn finding(path: &str, id: &str, code: &str, message: String) -> CheckFinding {
 }
 
 fn personal_signature_hit(content: &str) -> Option<&'static str> {
-    // Reject common personal closings that should be team-generic for shared responses.
-    static RE: OnceLock<Regex> = OnceLock::new();
-    let re = RE.get_or_init(|| {
-        Regex::new(
-            r"(?im)^\s*(cheers|thanks,?\s*$|best,?\s*$|yours,?\s*$|sincerely,?\s*$)\s*$|^\s*[-–—]\s*[A-Z][a-z]{1,12}\s*$|^\s*(John|Jane|Manuel|Alice|Bob)\s*$",
-        )
-        .expect("signature regex")
-    });
+    static RE: OnceLock<Option<Regex>> = OnceLock::new();
+    let re = RE
+        .get_or_init(|| {
+            Regex::new(
+                r"(?im)^\s*(cheers|thanks,?\s*$|best,?\s*$|yours,?\s*$|sincerely,?\s*$)\s*$|^\s*[-–—]\s*[A-Z][a-z]{1,12}\s*$|^\s*(John|Jane|Manuel|Alice|Bob)\s*$",
+            )
+            .ok()
+        })
+        .as_ref()?;
     if re.is_match(content) {
         return Some("matched personal closing/name pattern");
     }

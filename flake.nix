@@ -40,7 +40,10 @@
           config = {
             Cmd = [ "${pkgs.python3}/bin/python3" "-u" "/app/server.py" ];
             ExposedPorts = { "8080/tcp" = { }; };
-            Env = [ "CANONIC_JIRA_FIXTURE_PORT=8080" ];
+            Env = [
+              "CANONIC_JIRA_FIXTURE_PORT=8080"
+              "CANONIC_JIRA_FIXTURE_HOST="
+            ];
           };
         };
       });
