@@ -397,15 +397,12 @@ fn search_page(
             }
         };
         if !resp.status().is_success() {
-            last_err = Some(anyhow::anyhow!(
-                "Jira search HTTP {} at {url}",
-                resp.status()
-            ));
-            // try next candidate on 404/410/400/405 (deprecated/moved Cloud paths)
+            let err = anyhow::anyhow!("Jira search HTTP {} at {url}", resp.status());
             if matches!(resp.status().as_u16(), 400 | 404 | 405 | 410) {
+                last_err = Some(err);
                 continue;
             }
-            bail!(last_err.unwrap());
+            return Err(err);
         }
         let body = resp.text().context("read Jira search response")?;
         let (issues, start, total) = parse_search_response(&body)?;
