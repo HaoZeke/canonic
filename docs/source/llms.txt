@@ -1,6 +1,6 @@
 # canonic
 
-> Canonicalization and deterministic serialization toolkit in Rust.
+> Versioned Jira canned-response corpus in Rust: Markdown under a shared prefix, pandoc Jira conversion, quality checks, Harper and Vale lint, and Tantivy BM25 search and deduplication.
 
 ## Key Links
 
