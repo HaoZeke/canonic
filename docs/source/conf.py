@@ -108,7 +108,7 @@ try:
     extensions.append("sphinx_sitemap")
 except ImportError:
     pass
-html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt"]
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt", "_headers", "_routes.json"]
 
 
 def _ensure_sitemap(app, exception):
@@ -181,6 +181,77 @@ def _rust_reference(_app, _env, node, content):
     return None
 
 
+def _write_sota_well_known(app, exception):
+    if exception is not None:
+        return
+    import hashlib
+    import json
+
+    out = Path(app.outdir)
+    base = "https://canonic.rgoswami.me"
+    skill_slug = "canonic"
+    skill_desc = (
+        "Navigate the canonic documentation manual, CLI usage, Tantivy search, "
+        "and Rust API reference."
+    )
+    skill_md = (
+        "---\n"
+        f"name: {skill_slug}\n"
+        f"description: {skill_desc}\n"
+        "---\n\n"
+        "# canonic Documentation\n\n"
+        f"- Canonical docs: {base}/\n"
+        "- Source repository: https://github.com/HaoZeke/canonic\n"
+        f"- Concise Markdown index: {base}/llms.txt\n"
+        f"- Full Markdown manual: {base}/llms-full.txt\n"
+        f"- Sitemap: {base}/sitemap.xml\n"
+        f"- Security contact (RFC 9116): {base}/.well-known/security.txt\n\n"
+        "## Content negotiation\n\n"
+        f"Request `{base}/` with `Accept: text/markdown` for Markdown output.\n"
+    )
+    well_known = out / ".well-known" / "agent-skills"
+    skill_dir = well_known / skill_slug
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_path = skill_dir / "SKILL.md"
+    skill_path.write_text(skill_md, encoding="utf-8")
+    digest = hashlib.sha256(skill_path.read_bytes()).hexdigest()
+    payload = {
+        "$schema": "https://schemas.agentskills.io/discovery/0.2.0/schema.json",
+        "skills": [
+            {
+                "name": skill_slug,
+                "type": "skill-md",
+                "description": skill_desc,
+                "url": f"{base}/.well-known/agent-skills/{skill_slug}/SKILL.md",
+                "digest": f"sha256:{digest}",
+            }
+        ],
+    }
+    (well_known / "index.json").write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    (out / ".well-known" / "security.txt").write_text(
+        "-----BEGIN PGP SIGNED MESSAGE-----\n"
+        "Hash: SHA512\n"
+        "\n"
+        "Contact: mailto:rgoswami@ieee.org\n"
+        "Expires: 2027-12-31T23:59:59Z\n"
+        "Encryption: openpgp4fpr:74b1f67d8e43a94a755407689ccce36402cb49a6\n"
+        "Preferred-Languages: en\n"
+        "Canonical: https://canonic.rgoswami.me/.well-known/security.txt\n"
+        "\n"
+        "-----BEGIN PGP SIGNATURE-----\n"
+        "\n"
+        "iHUEARYKAB0WIQTLWnIjE7Jxfx+YNxaG0nKo6W94UwUCazc3wQAKCRCG0nKo6W94\n"
+        "UwN/AP4sTw9IEFTVqgW8pG+HD3dhh9vaSbVIxrpfv15wNvREkAD/f1HlGpR60inU\n"
+        "tXS0S8sYSSP6Umu0+JnXpKqEkScVYAc=\n"
+        "=NB9N\n"
+        "-----END PGP SIGNATURE-----\n",
+        encoding="utf-8",
+    )
+
+
 def setup(app):
     from pygments.lexers import RustLexer
 
@@ -189,3 +260,4 @@ def setup(app):
     app.connect("missing-reference", _rust_reference)
     app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)
+    app.connect("build-finished", _write_sota_well_known)
