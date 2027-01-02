@@ -252,6 +252,168 @@ def _write_sota_well_known(app, exception):
     )
 
 
+def _harden_csp_and_sri(app, exception):
+    """Attach SHA-384 SRI to local scripts and replace 'unsafe-inline' with SHA-256 CSP hashes."""
+    if exception is not None or getattr(app.builder, "format", None) != "html":
+        return
+    import base64
+    import hashlib
+    import html as _html
+    import os as _os
+    import re as _re
+    from pathlib import Path
+    from urllib.parse import unquote as _unquote
+
+    root = Path(app.outdir).resolve()
+    headers_path = root / "_headers"
+    if not headers_path.is_file():
+        return
+
+    script_tag_re = _re.compile(r"<script\b([^>]*)>(.*?)</script>", _re.I | _re.S)
+    attr_re = _re.compile(
+        r"""([a-zA-Z_:][-a-zA-Z0-9_:.]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?"""
+    )
+    exec_types = frozenset(
+        {
+            "",
+            "text/javascript",
+            "application/javascript",
+            "text/ecmascript",
+            "application/ecmascript",
+            "module",
+        }
+    )
+    fingerprinted_re = _re.compile(r"\.[0-9a-f]{8,}\.(?:css|js)$", _re.I)
+    csp_re = _re.compile(r"^([ \t]*Content-Security-Policy:[ \t]*)(.+)$", _re.I | _re.M)
+
+    sri_cache = {}
+    inline_hashes = set()
+
+    for dirpath, _, filenames in _os.walk(root):
+        here = Path(dirpath)
+        rel_dir = here.relative_to(root)
+        if any(part in {"_static", "_sources"} for part in rel_dir.parts):
+            continue
+        for filename in sorted(filenames):
+            if not filename.endswith(".html"):
+                continue
+            page = here / filename
+            try:
+                original = page.read_text(encoding="utf-8")
+            except (OSError, UnicodeError):
+                continue
+
+            def _replace(match, page_dir=here):
+                attrs_text = match.group(1)
+                body = match.group(2)
+                attrs = {}
+                for m in attr_re.finditer(attrs_text):
+                    key = m.group(1).lower()
+                    val = (
+                        m.group(2)
+                        if m.group(2) is not None
+                        else (m.group(3) if m.group(3) is not None else (m.group(4) or ""))
+                    )
+                    attrs[key] = _html.unescape(val)
+                if "src" not in attrs:
+                    script_type = attrs.get("type", "").split(";", 1)[0].strip().lower()
+                    if script_type in exec_types and body:
+                        digest = base64.b64encode(
+                            hashlib.sha256(body.encode("utf-8")).digest()
+                        ).decode("ascii")
+                        inline_hashes.add(f"'sha256-{digest}'")
+                    return match.group(0)
+                src = attrs.get("src", "").strip()
+                if not src or src.startswith(("http://", "https://", "//", "data:", "blob:")):
+                    return match.group(0)
+                clean_src = _unquote(src.split("?", 1)[0].split("#", 1)[0])
+                if not clean_src:
+                    return match.group(0)
+                target = (
+                    root / clean_src.lstrip("/")
+                    if clean_src.startswith("/")
+                    else page_dir / clean_src
+                )
+                try:
+                    resolved = target.resolve()
+                except OSError:
+                    return match.group(0)
+                if not resolved.is_relative_to(root) or not resolved.is_file():
+                    return match.group(0)
+                integrity = sri_cache.get(resolved)
+                if integrity is None:
+                    integrity = "sha384-" + base64.b64encode(
+                        hashlib.sha384(resolved.read_bytes()).digest()
+                    ).decode("ascii")
+                    sri_cache[resolved] = integrity
+                if "integrity" in attrs:
+                    if attrs["integrity"] == integrity:
+                        return match.group(0)
+                    updated_attrs = _re.sub(
+                        r"""\bintegrity\s*=\s*(?:"[^"]*"|'[^']*'|[^\s"'=<>`]+)""",
+                        f'integrity="{integrity}"',
+                        attrs_text,
+                        count=1,
+                        flags=_re.I,
+                    )
+                    return f"<script{updated_attrs}>{body}</script>"
+                return f'<script{attrs_text} integrity="{integrity}">{body}</script>'
+
+            updated = script_tag_re.sub(_replace, original)
+            if updated != original:
+                page.write_text(updated, encoding="utf-8")
+
+    hashes = sorted(inline_hashes)
+
+    def _rewrite_csp(match):
+        prefix, policy = match.group(1), match.group(2)
+        directives = [d.strip() for d in policy.split(";") if d.strip()]
+        out_directives = []
+        for directive in directives:
+            parts = directive.split()
+            if parts and parts[0].lower() == "script-src":
+                filtered = [tok for tok in parts[1:] if tok.lower() != "'unsafe-inline'"]
+                new_tokens = []
+                inserted = False
+                for tok in filtered:
+                    new_tokens.append(tok)
+                    if not inserted and tok.lower() == "'self'":
+                        for h in hashes:
+                            if h not in filtered:
+                                new_tokens.append(h)
+                        inserted = True
+                if not inserted:
+                    for h in hashes:
+                        if h not in new_tokens:
+                            new_tokens.append(h)
+                out_directives.append("script-src " + " ".join(new_tokens))
+            else:
+                out_directives.append(directive)
+        return prefix + "; ".join(out_directives)
+
+    original_headers = headers_path.read_text(encoding="utf-8")
+    rewritten = csp_re.sub(_rewrite_csp, original_headers)
+    existing_headings = {
+        line.strip() for line in rewritten.splitlines() if line and not line[0].isspace()
+    }
+    additions = []
+    static_dir = root / "_static"
+    if static_dir.is_dir():
+        for asset in sorted(static_dir.rglob("*")):
+            if asset.is_file() and fingerprinted_re.search(asset.name):
+                rel_path = "/" + asset.relative_to(root).as_posix()
+                if rel_path not in existing_headings:
+                    additions.append(
+                        f"{rel_path}\n"
+                        "  ! Cache-Control\n"
+                        "  Cache-Control: public, max-age=31536000, immutable"
+                    )
+    if additions:
+        rewritten = rewritten.rstrip("\n") + "\n\n" + "\n\n".join(additions) + "\n"
+    if rewritten != original_headers:
+        headers_path.write_text(rewritten, encoding="utf-8")
+
+
 def setup(app):
     from pygments.lexers import RustLexer
 
@@ -261,3 +423,4 @@ def setup(app):
     app.connect("html-page-context", _link_org_chapter)
     app.connect("build-finished", _ensure_sitemap)
     app.connect("build-finished", _write_sota_well_known)
+    app.connect("build-finished", _harden_csp_and_sri, priority=990)
