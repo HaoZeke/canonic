@@ -108,7 +108,7 @@ try:
     extensions.append("sphinx_sitemap")
 except ImportError:
     pass
-html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt", "_headers", "_routes.json"]
+html_extra_path = ["robots.txt", "llms.txt", "llms-full.txt", "_headers"]
 
 
 def _ensure_sitemap(app, exception):
